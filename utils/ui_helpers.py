@@ -97,14 +97,13 @@ def apply_store_number_guardrail(
 
     Shared by Distro Grid and Reset Schedule upload flows.
 
-    - Zero store numbers found: st.error() + st.stop().
-    - Match rate below threshold: st.error() (with suggested chain, if
-      any) + st.stop().
-    - Match rate at/above threshold: subtle st.success() and returns True.
+    This is informational only — it never halts the upload. Callers should
+    proceed with the full sheet regardless of the returned value.
 
-    st.stop() halts the entire script run, so callers can treat a True
-    return as "safe to proceed" without needing to separately branch on
-    a False return.
+    - Zero store numbers found: st.warning(), returns False.
+    - Match rate below threshold: st.warning() (with suggested chain, if
+      any), returns False.
+    - Match rate at/above threshold: subtle st.success(), returns True.
     """
     result = validate_store_numbers_for_chain(
         df=df,
@@ -116,8 +115,8 @@ def apply_store_number_guardrail(
     chain_upper = chain_name.strip().upper()
 
     if result["total_count"] == 0:
-        st.error("❌ No STORE_NUMBER values found in the uploaded file.")
-        st.stop()
+        st.warning("⚠️ No STORE_NUMBER values found in the uploaded file.")
+        return False
 
     if result["passed"]:
         st.success(
@@ -128,11 +127,11 @@ def apply_store_number_guardrail(
 
     match_pct = result["match_rate"] * 100
     message_lines = [
-        "❌ Store number mismatch — upload stopped.",
+        "⚠️ Store number mismatch — continuing with full upload.",
         "",
         f"Only {result['matched_count']} of {result['total_count']} store numbers in your "
         f"file match {chain_upper} stores in the system ({match_pct:.0f}% match rate). "
-        "The minimum required is 90%.",
+        "The recommended minimum is 90%.",
         "",
     ]
 
@@ -146,7 +145,7 @@ def apply_store_number_guardrail(
         )
         message_lines.append("")
         message_lines.append(
-            "Please select the correct chain and re-upload, or check that you have the right file."
+            "Double-check that you selected the correct chain before continuing."
         )
     else:
         message_lines.append(
@@ -154,7 +153,6 @@ def apply_store_number_guardrail(
             f"uploaded the correct file for {chain_upper}."
         )
 
-    st.error("\n".join(message_lines))
-    st.stop()
+    st.warning("\n".join(message_lines))
     return False
 

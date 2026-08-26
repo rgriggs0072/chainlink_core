@@ -112,7 +112,8 @@ def validate_and_enrich_chain_file(
     Checks (in order):
       1. STORE_NUMBER column present — hard stop if missing.
       2. CHAIN_NAME column — auto-add from dropdown if absent; validate match if present.
-      3. STORE_NUMBER values exist in CUSTOMERS — unknown rows are dropped with a warning.
+      3. STORE_NUMBER values exist in CUSTOMERS — unknown rows are flagged with a
+         warning but kept so the full sheet is uploaded.
       4. STORE_NAME column — auto-populate from CUSTOMERS lookup if absent or blank.
 
     Returns (enriched_df, errors, warnings).
@@ -148,16 +149,17 @@ def validate_and_enrich_chain_file(
             )
             return df, errors, warnings
 
-    # 3. STORE_NUMBER lookup — skip unknown rows, warn user
+    # 3. STORE_NUMBER lookup — flag unknown rows, but keep them so the
+    # full sheet is uploaded (do not drop rows just because the store
+    # isn't in CUSTOMERS yet).
     unknown = [sn for sn in df["STORE_NUMBER"].unique() if sn not in chain_store_lookup]
     if unknown:
-        df = df[df["STORE_NUMBER"].isin(chain_store_lookup.keys())].copy()
         shown = sorted(unknown)[:20]
         ellipsis = "..." if len(unknown) > 20 else ""
         warnings.append(
-            f"⚠️ {len(unknown)} store number(s) not found in your customer data and were excluded: "
+            f"⚠️ {len(unknown)} store number(s) not found in your customer data: "
             f"{', '.join(shown)}{ellipsis}. "
-            f"Only stores in your customer file will be loaded."
+            f"They will still be uploaded, but STORE_NAME could not be auto-populated for them."
         )
 
     # 4. STORE_NAME — auto-populate from CUSTOMERS if absent or blank

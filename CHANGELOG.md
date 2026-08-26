@@ -16,7 +16,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - None
 
 ### Bug Fixes
-- None
+- Distro Grid / Reset Schedule format+upload flows were dropping or
+  outright blocking rows whose `STORE_NUMBER` didn't match `CUSTOMERS`
+  for the selected chain, instead of loading the full sheet.
+  `apply_store_number_guardrail()` (`utils/ui_helpers.py`) no longer
+  calls `st.stop()` on a low match rate — it now shows a non-blocking
+  `st.warning()` and lets the run continue. `validate_and_enrich_chain_file()`
+  (`utils/load_company_data_helpers.py`) no longer filters out rows with
+  unmatched store numbers; they're kept (with a warning that
+  `STORE_NAME` couldn't be auto-populated) so the full uploaded sheet is
+  preserved end-to-end.
 
 ### UI Changes
 - None
