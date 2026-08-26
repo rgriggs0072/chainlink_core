@@ -724,8 +724,12 @@ def generate_customers_template() -> pd.DataFrame:
 
 def format_customers_upload(raw_df: pd.DataFrame) -> pd.DataFrame:
     """
-    Light normalization for Customers template uploads.
-    - Header mapping: ignores spaces/underscores/case
+    Normalize Customers uploads into CUSTOMERS_SCHEMA headers.
+
+    Supports:
+    - Template headers (exact CUSTOMERS_SCHEMA names)
+    - Raw distributor export headers (best-effort alias mapping below) —
+      users should NOT have to rename columns by hand before uploading.
     - Normalizes text columns
     - Cleans STORE_NAME (#/$ suffix removal)
     """
@@ -737,8 +741,37 @@ def format_customers_upload(raw_df: pd.DataFrame) -> pd.DataFrame:
     norm_map = {_norm(c): c for c in df.columns}
     target_cols = [r.name for r in CUSTOMERS_SCHEMA]
 
+    # Known raw export header variants (e.g. distributor's "did buy"/customer
+    # export) that don't normalize to a matching CUSTOMERS_SCHEMA name on
+    # their own — map these explicitly so users can upload the raw file
+    # as-is instead of renaming columns first.
+    CUSTOMERS_HEADER_ALIASES = {
+        "customerid": "CUSTOMER_ID",
+        "chain": "CHAIN_NAME",
+        "chainname": "CHAIN_NAME",
+        "customername": "STORE_NAME",
+        "storename": "STORE_NAME",
+        "chainstorenumber": "STORE_NUMBER",
+        "storenumber": "STORE_NUMBER",
+        "shippingaddress": "ADDRESS",
+        "address": "ADDRESS",
+        "city": "CITY",
+        "county": "COUNTY",
+        "salesman": "SALESPERSON",
+        "salesperson": "SALESPERSON",
+        "accountstatus": "ACCOUNT_STATUS",
+    }
+
     rename = {}
+    for norm_header, orig_col in norm_map.items():
+        if norm_header in CUSTOMERS_HEADER_ALIASES:
+            rename[orig_col] = CUSTOMERS_HEADER_ALIASES[norm_header]
+
+    # Fall back to exact (normalized) target-name matches for anything
+    # the alias map above didn't already cover.
     for t in target_cols:
+        if t in rename.values():
+            continue
         if _norm(t) in norm_map:
             rename[norm_map[_norm(t)]] = t
 

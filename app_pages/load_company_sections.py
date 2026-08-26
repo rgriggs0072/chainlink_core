@@ -186,8 +186,12 @@ def render_customers_section():
 
     Overview for future devs:
     - Primary (recommended) flow:
-        1) User downloads the official Customers template.
-        2) User copies/pastes Source data into the template.
+        1) User downloads the official Customers template (optional — raw
+           distributor exports are also accepted directly).
+        2) App maps known raw export headers (Chain, Customer Name,
+           Chain Store Number, Shipping Address, Salesman, etc.) onto
+           CUSTOMERS_SCHEMA via format_customers_upload() — no manual
+           header renaming required for recognized columns.
         3) App normalizes headers/strings and validates using CUSTOMERS_SCHEMA.
         4) App cross-checks CHAIN_NAME against existing CUSTOMERS for this tenant.
         5) On success, data is uploaded to Snowflake via write_customers_to_snowflake().
@@ -218,7 +222,8 @@ def render_customers_section():
     st.markdown(
         """
         <small>
-        Paste columns from Source into the template as follows:<br>
+        You can upload your raw customer export as-is — these headers are
+        auto-mapped, no renaming required:<br>
         • <b>Customer ID</b> → <b>CUSTOMER_ID</b><br>
         • <b>Chain</b> → <b>CHAIN_NAME</b><br>
         • <b>Customer Name</b> (no <code>#XXXX</code> suffix) → <b>STORE_NAME</b><br>
@@ -227,7 +232,9 @@ def render_customers_section():
         • <b>City</b> → <b>CITY</b><br>
         • <b>County</b> → <b>COUNTY</b><br>
         • <b>Salesman</b> → <b>SALESPERSON</b><br>
-        • <b>Account Status</b> → <b>ACCOUNT_STATUS</b>
+        • <b>Account Status</b> → <b>ACCOUNT_STATUS</b><br>
+        Any other header not recognized above will need to be renamed to
+        match the template column names.
         </small>
         """,
         unsafe_allow_html=True,
