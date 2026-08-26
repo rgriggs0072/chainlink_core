@@ -16,6 +16,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - None
 
 ### Bug Fixes
+- Customers upload required users to manually rename raw distributor
+  export headers to match the template before uploading. `format_customers_upload()`
+  (`utils/load_company_data_helpers.py`) now auto-maps known raw export
+  headers (`Chain` → `CHAIN_NAME`, `Customer Name` → `STORE_NAME`,
+  `Chain Store Number` → `STORE_NUMBER`, `Shipping Address` → `ADDRESS`,
+  `Salesman` → `SALESPERSON`, etc.) onto `CUSTOMERS_SCHEMA`, same pattern
+  already used for Products — raw exports can now be uploaded as-is.
+
+### UI Changes
+- None
+
+### Snowflake / DB Changes
+- None
+
+### Breaking Changes
+- None
+
+---
+
+## [v1.6.12] — 2026-08-25
+
+### Bug Fixes
 - Distro Grid / Reset Schedule format+upload flows were dropping or
   outright blocking rows whose `STORE_NUMBER` didn't match `CUSTOMERS`
   for the selected chain, instead of loading the full sheet.
