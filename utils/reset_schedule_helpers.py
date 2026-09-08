@@ -156,16 +156,16 @@ def format_reset_schedule(workbook):
                 parsed_time = rt_val.time()
             elif isinstance(rt_val, str):
                 txt = rt_val.strip()
-                for fmt in ("%I:%M %p", "%H:%M", "%H:%M:%S"):
+                for fmt in ("%I:%M %p", "%H:%M", "%H:%M:%S", "%I%p", "%I %p", "%I:%M%p"):
                     try:
-                        parsed_time = datetime.strptime(txt, fmt).time()
+                        parsed_time = datetime.strptime(txt.upper(), fmt).time()
                         break
                     except ValueError:
                         continue
                 if parsed_time is None:
                     errors.append(
                         f"Row {row_idx}: RESET_TIME '{rt_val}' is not a recognized time "
-                        "(expected formats like '8:00 AM' or '13:00')."
+                        "(expected formats like '8:00 AM', '13:00', or '6am')."
                     )
 
             if parsed_time is not None:
@@ -257,14 +257,9 @@ def upload_reset_data(df: pd.DataFrame, selected_chain: str):
     conn = connect_to_tenant_snowflake(toml_info)
     selected_chain = selected_chain.upper()
 
-    if df['CHAIN_NAME'].isnull().any() or df['STORE_NAME'].isnull().any():
-        st.warning("CHAIN_NAME and STORE_NAME cannot be null. Please correct and try again.")
-        return
-
-    mismatches = df.loc[df['CHAIN_NAME'].str.upper() != selected_chain]
-    if not mismatches.empty:
-        st.warning(f"CHAIN_NAME mismatch: Found {len(mismatches)} rows not matching '{selected_chain}'.")
-        return
+    # STORE_NAME may be missing on some chain exports; CHAIN_NAME is always
+    # stamped from the selected chain rather than trusted from the file.
+    df['CHAIN_NAME'] = selected_chain
 
     try:
         now = datetime.now()
@@ -303,9 +298,9 @@ def upload_reset_data(df: pd.DataFrame, selected_chain: str):
             s = str(val).strip()
             if not s or s.lower() == 'nan':
                 return None
-            for fmt in ("%I:%M %p", "%I:%M%p", "%H:%M:%S", "%H:%M"):
+            for fmt in ("%I:%M %p", "%I:%M%p", "%H:%M:%S", "%H:%M", "%I%p", "%I %p"):
                 try:
-                    return datetime.strptime(s, fmt).strftime("%H:%M:%S")
+                    return datetime.strptime(s.upper(), fmt).strftime("%H:%M:%S")
                 except ValueError:
                     continue
             # Excel decimal fraction (e.g. 0.25 = 6:00 AM)

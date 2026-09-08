@@ -390,9 +390,9 @@ def render_products_section():
     Notes:
     - CARRIER_UPC:
         - Dashes/spaces are removed during cleaning.
-        - Blank/null/"0" UPCs are a hard stop (v1.6.10) — a product
-          without a UPC can never match a distro grid upload, creating
-          invisible gap-report gaps. No override.
+        - Blank/null/"0" UPCs are a non-blocking warning (v1.6.13) —
+          products may be uploaded without a UPC, but they won't match
+          a distro grid upload until a valid UPC is added later.
         - Placeholder UPC '999999999999' is blocked (error).
         - Duplicate UPCs within the file are a non-blocking warning
           (seasonal UPC rotation is a legitimate industry pattern) —
@@ -424,7 +424,7 @@ def render_products_section():
         • <b>Supplier</b> → <b>SUPPLIER</b><br>
         • <b>Product Name</b> → <b>PRODUCT_NAME</b><br>
         • <b>Package</b> → <b>PACKAGE</b><br>
-        • <b>Carrier UPC</b> → <b>CARRIER_UPC</b> (required — we auto-remove dashes/spaces; must be digits ≤ 20)<br>
+        • <b>Carrier UPC</b> → <b>CARRIER_UPC</b> (recommended — we auto-remove dashes/spaces; must be digits ≤ 20; missing values are allowed but flagged)<br>
         • <b>Product Manager</b> → <b>PRODUCT_MANAGER</b> (optional)
         </small>
         """,
@@ -512,6 +512,25 @@ def render_products_section():
                         file_name="duplicate_carrier_upc.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         key="products_dup_upc_download",
+                        width='stretch',
+                    )
+
+            # Missing CARRIER_UPC — downloadable list so the supplier can
+            # follow up and backfill UPCs after upload.
+            if "CARRIER_UPC" in cleaned_df.columns:
+                missing_upc_mask = cleaned_df["CARRIER_UPC"].isna() | (cleaned_df["CARRIER_UPC"] == "")
+                missing_rows = cleaned_df.loc[missing_upc_mask]
+                if not missing_rows.empty:
+                    missing_buffer = BytesIO()
+                    with pd.ExcelWriter(missing_buffer, engine="openpyxl") as writer:
+                        missing_rows.to_excel(writer, index=False, sheet_name="Missing UPCs")
+                    missing_buffer.seek(0)
+                    st.download_button(
+                        label="Download Missing UPC List",
+                        data=missing_buffer,
+                        file_name="missing_carrier_upc.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="products_missing_upc_download",
                         width='stretch',
                     )
 
