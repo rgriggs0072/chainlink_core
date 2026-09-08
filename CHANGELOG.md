@@ -16,6 +16,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - None
 
 ### Bug Fixes
+- Reset Schedule upload blocked entire files when `STORE_NAME` was blank
+  on any row, even though some chain exports don't include it.
+  `upload_reset_data()` (`utils/reset_schedule_helpers.py`) no longer
+  requires `STORE_NAME`; `CHAIN_NAME` is now always stamped from the
+  selected chain instead of being read/validated from the file.
+- Reset Schedule upload rejected `RESET_TIME` values like `'6am'`/`'7am'`
+  (no colon, no space before AM/PM) with "not a recognized time",
+  blocking a valid Safeway file. `check_and_format_reset_schedule()` and
+  `upload_reset_data()`'s `_normalize_time()` (`utils/reset_schedule_helpers.py`)
+  now also accept compact formats (`'6am'`, `'6 am'`, `'6:00am'`).
+- Products upload blocked entire files when any row was missing a
+  `CARRIER_UPC`, even though the business now allows products to be
+  uploaded without one (to be backfilled later). `validate_products_upload()`
+  (`utils/load_company_data_helpers.py`) now treats missing/blank/"0"
+  `CARRIER_UPC` as a non-blocking warning instead of a hard stop; the
+  Products validator page offers a downloadable "Missing UPC List" for
+  follow-up.
 - Customers upload required users to manually rename raw distributor
   export headers to match the template before uploading. `format_customers_upload()`
   (`utils/load_company_data_helpers.py`) now auto-maps known raw export

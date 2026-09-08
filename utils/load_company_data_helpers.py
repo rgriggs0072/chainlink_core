@@ -1206,9 +1206,9 @@ def validate_products_upload(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, list[s
 
     Rules:
     - PRODUCT_ID required, digits-only, unique
-    - CARRIER_UPC required (hard stop if blank/null/"0") — a product
-      without a UPC can never match a distro grid upload, creating
-      invisible gaps in gap reports (v1.6.10)
+    - CARRIER_UPC missing/blank/"0" is a warning, not a hard stop —
+      products may be uploaded without a UPC; they simply won't match
+      distro grid uploads until a valid UPC is added (v1.6.13)
     - CARRIER_UPC length <= 20
     - block placeholder '999999999999'
     - duplicate CARRIER_UPC within the file is a warning, not an error
@@ -1269,10 +1269,12 @@ def validate_products_upload(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, list[s
         rows = [i + 2 for i in df.index[len_mask]]
         errors.append("CARRIER_UPC must be <= 20 digits for row(s): " + ", ".join(map(str, rows)))
 
-    # Hard stop: CARRIER_UPC is required. "0"/"0.0" from Excel cleans down
-    # to the digit string "0" via _clean_upc() (not None/""), so it must be
-    # checked explicitly — otherwise a meaningless placeholder zero would
-    # slip through as "numeric" and pass silently.
+    # Missing CARRIER_UPC is a warning, not a hard stop — the business
+    # decided products may be uploaded without a UPC (rep should still
+    # follow up to get one later; these products won't match a distro
+    # grid upload until then). "0"/"0.0" from Excel cleans down to the
+    # digit string "0" via _clean_upc() (not None/""), so it must be
+    # checked explicitly.
     missing_upc_mask = (
         df["CARRIER_UPC"].isna()
         | df["CARRIER_UPC"].eq("")
@@ -1280,18 +1282,19 @@ def validate_products_upload(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, list[s
     )
     if missing_upc_mask.any():
         rows = [i + 2 for i in df.index[missing_upc_mask]]
-        errors.append(
+        warnings.append(
             f"{int(missing_upc_mask.sum())} product(s) are missing a UPC (rows: "
             + ", ".join(map(str, rows))
-            + "). All products require a valid CARRIER_UPC before uploading. "
-            "Please obtain the UPC from your supplier and re-upload."
+            + "). These products were uploaded without a CARRIER_UPC and will "
+            "not match distro grid uploads until a valid UPC is added."
         )
+        df.loc[missing_upc_mask, "CARRIER_UPC"] = None
 
     # Duplicate CARRIER_UPC within this file — warning only, not a hard
     # stop. Seasonal UPC rotation (same barcode across a spring/fall
     # variant) is a legitimate, common pattern in this industry, so we
     # inform rather than block. Excludes missing UPCs — those are already
-    # a hard stop above and aren't meaningful "duplicates" of each other.
+    # handled above and aren't meaningful "duplicates" of each other.
     dup_upc_mask = (
         ~missing_upc_mask
         & df["CARRIER_UPC"].notna()
@@ -1305,7 +1308,6 @@ def validate_products_upload(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, list[s
             "please verify before uploading. Download the duplicate list "
             "below to review."
         )
-        df.loc[missing_upc_mask, "CARRIER_UPC"] = None
 
     # Normalize key text fields
     df["SUPPLIER"] = df["SUPPLIER"].apply(lambda x: _normalize_spaces_upper(x) if x else None)
