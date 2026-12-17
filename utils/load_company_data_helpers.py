@@ -61,6 +61,7 @@ from openpyxl import Workbook
 from sf_connector.service_connector import connect_to_tenant_snowflake
 from utils.class_validation_helpers import ColumnRule, ValidationResult, validate_dataframe
 from utils.distro_grid.formatters import detect_upload_layout
+from utils.reports_utils import build_gap_refresh_executor
 
 
 def validate_sales_upload(df: pd.DataFrame) -> ValidationResult:
@@ -1698,11 +1699,7 @@ def _run_gap_report_refresh(conn) -> None:
     - Does NOT raise to caller (we don't want to undo a successful upload).
     """
     try:
-        cur = conn.cursor()
-        try:
-            cur.execute("CALL PROCESS_GAP_REPORT()")
-        finally:
-            cur.close()
+        build_gap_refresh_executor(conn)()
     except Exception as e:
         # Don't fail the upload; just warn
         st.warning(f"Sales uploaded, but GAP metrics refresh failed: {e}")

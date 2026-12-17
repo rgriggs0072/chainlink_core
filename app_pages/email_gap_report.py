@@ -47,6 +47,7 @@ from utils.gap_snapshot_pipeline import (
     get_week_start as pipeline_get_week_start,
     publish_weekly_snapshot_all as pipeline_publish_weekly_snapshot_all,
 )
+from utils.reports_utils import build_gap_refresh_executor
 from utils.pdf_reports import GAP_HISTORY_PDF_COLUMNS, build_gap_streaks_pdf
 
 
@@ -359,6 +360,7 @@ def render() -> None:
                             conn,
                             int(tenant_id),
                             triggered_by=str(triggered_by),
+                            refresh_executor=build_gap_refresh_executor(conn),
                         )
                     if ok:
                         st.success(msg)

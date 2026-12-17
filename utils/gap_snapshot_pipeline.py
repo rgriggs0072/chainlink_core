@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import os
 from datetime import date
-from typing import Optional, Tuple, Union
+from typing import Any, Callable, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -312,6 +312,7 @@ def publish_weekly_snapshot_all(
     conn,
     tenant_id: int,
     triggered_by: str = "gap_snapshot_pipeline",
+    refresh_executor: Optional[Callable[[], Any]] = None,
 ) -> Tuple[bool, str]:
     """
     Publish tenant-wide weekly snapshot using UNFILTERED gap report generation.
@@ -322,7 +323,9 @@ def publish_weekly_snapshot_all(
 
     temp_file_path: Optional[str] = None
     try:
-        temp_file_path = create_gap_report(conn, "All", "All", "All")
+        temp_file_path = create_gap_report(
+            conn, "All", "All", "All", refresh_executor=refresh_executor
+        )
         if not temp_file_path or not os.path.exists(temp_file_path):
             return False, "Report generation failed (no file returned)."
 

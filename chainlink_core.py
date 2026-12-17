@@ -65,6 +65,27 @@ def _safe_import(module_path: str):
     return importlib.import_module(module_path)
 
 
+def _render_admin_tabs() -> None:
+    """Render only the selected Admin module; page authorization remains server-side."""
+    labels = [
+        "⚙️  Admin Dashboard",
+        "👤  Sales Contacts Admin",
+        "🔬  UPC Diagnostic",
+        "🛡️  Supplier County Exceptions",
+    ]
+    modules = [
+        "app_pages.admin",
+        "app_pages.sales_contacts_admin",
+        "app_pages.upc_validation_test",
+        "app_pages.supplier_county_exceptions_admin",
+    ]
+    tabs = st.tabs(labels, key="admin_workspace_tab", on_change="rerun")
+    for tab, module_path in zip(tabs, modules):
+        if tab.open:
+            with tab:
+                _safe_import(module_path).render()
+
+
 
 
 # ---------------- Page Config ----------------
@@ -513,17 +534,7 @@ def main():
             if not is_admin:
                 st.warning("You don't have access to Admin.")
                 st.stop()
-            t1, t2, t3 = st.tabs([
-                "⚙️  Admin Dashboard",
-                "👤  Sales Contacts Admin",
-                "🔬  UPC Diagnostic",
-            ])
-            with t1:
-                _safe_import("app_pages.admin").render()
-            with t2:
-                _safe_import("app_pages.sales_contacts_admin").render()
-            with t3:
-                _safe_import("app_pages.upc_validation_test").render()
+            _render_admin_tabs()
 
         else:
             st.warning("Unknown menu selection.")

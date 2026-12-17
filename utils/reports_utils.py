@@ -8,6 +8,20 @@ from sf_connector.service_connector import connect_to_tenant_snowflake
 
 
 from utils.gap_report_builder import create_gap_report as _create_gap_report
+from utils.supplier_county_exceptions import execute_gap_report
+
+
+def build_gap_refresh_executor(conn):
+    """Bind the normal report workflow to the governed tenant refresh path."""
+    tenant_config = st.session_state.get("tenant_config") or st.session_state.get("toml_info")
+    tenant_id = str(st.session_state.get("tenant_id") or (tenant_config or {}).get("tenant_id") or "")
+    settings = st.secrets.get("supplier_county_exceptions", {})
+    db = (tenant_config or {}).get("database")
+    schema = (tenant_config or {}).get("schema")
+    proc_fqn = f"{db}.{schema}.PROCESS_GAP_REPORT" if db and schema else None
+    return lambda: execute_gap_report(
+        conn, tenant_id, tenant_config, settings, proc_fqn=proc_fqn
+    )
 
 
 
@@ -50,6 +64,7 @@ def create_gap_report(conn, salesperson, chain, supplier):
             supplier=supplier,
             proc_fqn=proc_fqn,
             view_fqn=view_fqn,
+            refresh_executor=build_gap_refresh_executor(conn),
         )
     except Exception as e:
         st.error(f"❌ Gap report build failed: {e}")

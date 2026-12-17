@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import tempfile
 from datetime import datetime
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import pandas as pd
 
@@ -30,6 +30,7 @@ def create_gap_report(
     *,
     proc_fqn: Optional[str] = None,
     view_fqn: Optional[str] = None,
+    refresh_executor: Optional[Callable[[], Any]] = None,
 ) -> str:
     """
     Build a gap report Excel file from the GAP_REPORT view.
@@ -47,15 +48,18 @@ def create_gap_report(
     Returns:
         Path to generated .xlsx file.
     """
-    proc_sql = f"CALL {proc_fqn}()" if proc_fqn else "CALL PROCESS_GAP_REPORT()"
     view_name = view_fqn or "GAP_REPORT"
 
     # 1) Run procedure (unfiltered)
-    cur = conn.cursor()
-    try:
-        cur.execute(proc_sql)
-    finally:
-        cur.close()
+    if refresh_executor is not None:
+        refresh_executor()
+    else:
+        proc_sql = f"CALL {proc_fqn}()" if proc_fqn else "CALL PROCESS_GAP_REPORT()"
+        cur = conn.cursor()
+        try:
+            cur.execute(proc_sql)
+        finally:
+            cur.close()
 
     # 2) Build filtered SELECT using bind params
     where = []

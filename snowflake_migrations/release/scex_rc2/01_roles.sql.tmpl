@@ -1,0 +1,19 @@
+-- SCEX RC2 PHASE 01: OWNER ROLES — NOT AUTHORIZED FOR EXECUTION
+-- Prerequisite: approved Phase 00 clean-initial classification and verified recovery gates.
+USE ROLE {{INSTALLER_ROLE}};
+USE SECONDARY ROLES NONE;
+
+CREATE ROLE {{AUDIT_OWNER_ROLE}} COMMENT='SCEX audit and mutex owner for tenant {{TENANT_ID}}';
+CREATE ROLE {{MUTATION_OWNER_ROLE}} COMMENT='SCEX governed mutation owner for tenant {{TENANT_ID}}';
+GRANT ROLE {{AUDIT_OWNER_ROLE}} TO USER {{INSTALLER_USER}};
+GRANT ROLE {{MUTATION_OWNER_ROLE}} TO USER {{INSTALLER_USER}};
+GRANT USAGE ON DATABASE {{DATABASE}} TO ROLE {{AUDIT_OWNER_ROLE}};
+GRANT USAGE ON SCHEMA {{DATABASE}}.{{SCHEMA}} TO ROLE {{AUDIT_OWNER_ROLE}};
+GRANT USAGE ON DATABASE {{DATABASE}} TO ROLE {{MUTATION_OWNER_ROLE}};
+GRANT USAGE ON SCHEMA {{DATABASE}}.{{SCHEMA}} TO ROLE {{MUTATION_OWNER_ROLE}};
+GRANT USAGE ON WAREHOUSE {{WAREHOUSE}} TO ROLE {{AUDIT_OWNER_ROLE}};
+GRANT USAGE ON WAREHOUSE {{WAREHOUSE}} TO ROLE {{MUTATION_OWNER_ROLE}};
+
+-- Verify role comments, grants and exact temporary membership. STOP on collision or
+-- unexpected inheritance. Recovery decision: revoke temporary memberships and remove
+-- only roles proven newly created and unused; never adopt an unknown preexisting role.

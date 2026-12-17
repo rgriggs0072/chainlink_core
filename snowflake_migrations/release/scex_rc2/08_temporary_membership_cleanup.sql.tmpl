@@ -1,0 +1,13 @@
+-- SCEX RC2 PHASE 08: TEMPORARY MEMBERSHIP CLEANUP — NOT AUTHORIZED FOR EXECUTION
+-- Prerequisite: Phase 07 passed completely and its evidence was accepted.
+USE ROLE {{INSTALLER_ROLE}};
+USE SECONDARY ROLES NONE;
+REVOKE USAGE ON WAREHOUSE {{WAREHOUSE}} FROM ROLE {{AUDIT_OWNER_ROLE}};
+REVOKE USAGE ON WAREHOUSE {{WAREHOUSE}} FROM ROLE {{MUTATION_OWNER_ROLE}};
+REVOKE ROLE {{AUDIT_OWNER_ROLE}} FROM USER {{INSTALLER_USER}};
+REVOKE ROLE {{MUTATION_OWNER_ROLE}} FROM USER {{INSTALLER_USER}};
+
+SHOW GRANTS OF ROLE {{AUDIT_OWNER_ROLE}};
+SHOW GRANTS OF ROLE {{MUTATION_OWNER_ROLE}};
+-- Expected: no user or routine role receives either owner role. STOP and escalate if
+-- cleanup fails; do not leave temporary owner membership as an accepted final state.

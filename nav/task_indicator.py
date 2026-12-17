@@ -226,10 +226,12 @@ def _maybe_auto_snapshot(conn, tenant_id: str) -> None:
 
     try:
         from utils.gap_snapshot_pipeline import publish_weekly_snapshot_all
+        from utils.reports_utils import build_gap_refresh_executor
         success, msg = publish_weekly_snapshot_all(
             conn=conn,
             tenant_id=int(tenant_id),
             triggered_by="agent:upload_detected",
+            refresh_executor=build_gap_refresh_executor(conn),
         )
         st.session_state[guard_key]             = True
         st.session_state["agent_snapshot_ok"]   = success

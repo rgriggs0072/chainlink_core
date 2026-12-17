@@ -1,0 +1,186 @@
+-- SCEX RC2 PHASE 06: GAP PROCEDURE REPLACEMENT — NOT AUTHORIZED FOR EXECUTION
+-- Prerequisite: target-specific existing definition captured; phases 01–05 verified;
+-- application/database recovery points verified; consumers and quiet window approved.
+-- Existing target hash: {{EXISTING_PROCESS_GAP_REPORT_SHA256}}
+-- Replacement contract: {{CONTRACT_SHA256}} / {{INSTALLATION_VERSION}}
+
+USE ROLE {{INSTALLER_ROLE}};
+USE SECONDARY ROLES NONE;
+
+CREATE OR REPLACE PROCEDURE {{DATABASE}}.{{SCHEMA}}.PROCESS_GAP_REPORT()
+RETURNS VARCHAR
+LANGUAGE JAVASCRIPT
+EXECUTE AS CALLER
+AS
+$$
+  var context = snowflake.execute({
+    sqlText: `
+      WITH SECONDARY_ROLE_STATE AS (
+        SELECT UPPER(TRIM(TO_VARCHAR(CURRENT_SECONDARY_ROLES()))) AS RAW_VALUE,
+               TRY_PARSE_JSON(TO_VARCHAR(CURRENT_SECONDARY_ROLES())) AS PARSED_VALUE
+      )
+      SELECT CURRENT_ORGANIZATION_NAME(), CURRENT_ACCOUNT_NAME(), CURRENT_DATABASE(),
+             CURRENT_SCHEMA(), CURRENT_USER(), CURRENT_ROLE(), CURRENT_WAREHOUSE(),
+             IFF(
+               RAW_VALUE IN ('NONE', '[]')
+               OR (TYPEOF(PARSED_VALUE) = 'ARRAY' AND ARRAY_SIZE(PARSED_VALUE) = 0)
+               OR (TYPEOF(PARSED_VALUE) = 'OBJECT'
+                   AND COALESCE(UPPER(PARSED_VALUE:"value"::STRING), 'NONE') IN ('', 'NONE')
+                   AND COALESCE(TO_VARCHAR(PARSED_VALUE:"roles"), '[]') IN ('', '[]')),
+               TRUE, FALSE
+             ) AS SECONDARY_ROLES_DISABLED
+      FROM SECONDARY_ROLE_STATE`
+  });
+  if (!context.next() ||
+      context.getColumnValue(1) !== '{{ORGANIZATION}}' ||
+      context.getColumnValue(2) !== '{{ACCOUNT_NAME}}' ||
+      context.getColumnValue(3) !== '{{DATABASE}}' ||
+      context.getColumnValue(4) !== '{{SCHEMA}}' ||
+      context.getColumnValue(5) !== '{{SERVICE_USER}}' ||
+      context.getColumnValue(6) !== '{{RUNTIME_ROLE}}' ||
+      context.getColumnValue(7) !== '{{WAREHOUSE}}' ||
+      context.getColumnValue(8) !== true) {
+    throw new Error('Gap procedure is restricted to its verified tenant execution context.');
+  }
+
+  var insert1 = `
+    INSERT INTO GAP_REPORT_TMP (
+      CHAIN_NAME, STORE_NAME, STORE_NUMBER, ADDRESS, CITY, COUNTY,
+      "SUPPLIER", PRODUCT_NAME, SALESPERSON, "dg_upc", "sr_upc",
+      "In_Schematic", PURCHASED_YES_NO
+    )
+    WITH deduped_sales_report AS (
+      SELECT *
+      FROM (
+        SELECT sr.*,
+          CASE
+            WHEN sr.UPC IS NULL THEN NULL
+            WHEN LENGTH(TRIM(TO_VARCHAR(sr.UPC))) = 12 THEN LEFT(TRIM(TO_VARCHAR(sr.UPC)), 11)
+            WHEN LENGTH(TRIM(TO_VARCHAR(sr.UPC))) = 11 THEN TRIM(TO_VARCHAR(sr.UPC))
+            ELSE NULL
+          END AS SR_UPC_KEY11,
+          ROW_NUMBER() OVER (
+            PARTITION BY sr.TENANT_ID, sr.STORE_NUMBER, TRIM(sr.STORE_NAME), TO_VARCHAR(sr.UPC)
+            ORDER BY sr.PRODUCT_NAME
+          ) AS RN
+        FROM SALES_REPORT sr
+      ) WHERE RN = 1
+    ),
+    dg_dedup AS (
+      SELECT *
+      FROM (
+        SELECT dg.*,
+          CASE
+            WHEN dg.UPC IS NULL THEN NULL
+            WHEN LENGTH(TRIM(dg.UPC)) = 12 THEN LEFT(TRIM(dg.UPC), 11)
+            WHEN LENGTH(TRIM(dg.UPC)) = 11 THEN TRIM(dg.UPC)
+            ELSE NULL
+          END AS DG_UPC_KEY11,
+          ROW_NUMBER() OVER (
+            PARTITION BY dg.TENANT_ID, dg.STORE_NUMBER, TRIM(dg.STORE_NAME), TRIM(dg.UPC)
+            ORDER BY dg.UPC
+          ) AS ROW_NUM
+        FROM DISTRO_GRID dg
+      )
+    ),
+    products_norm AS (
+      SELECT p.*,
+        CASE
+          WHEN p.CARRIER_UPC IS NULL THEN NULL
+          WHEN LENGTH(TRIM(p.CARRIER_UPC)) = 12 THEN LEFT(TRIM(p.CARRIER_UPC), 11)
+          WHEN LENGTH(TRIM(p.CARRIER_UPC)) = 11 THEN TRIM(p.CARRIER_UPC)
+          ELSE NULL
+        END AS P_UPC_KEY11
+      FROM PRODUCTS p
+    ),
+    customers_dim AS (
+      SELECT DISTINCT UPPER(TRIM(CHAIN_NAME)) AS CHAIN_NAME_NORM,
+        TENANT_ID, STORE_NUMBER, SALESPERSON, ADDRESS, CITY, COUNTY
+      FROM CUSTOMERS
+    )
+    SELECT dg.CHAIN_NAME, dg.STORE_NAME, dg.STORE_NUMBER,
+      c.ADDRESS, c.CITY, dg.COUNTY, dg.MANUFACTURER AS "SUPPLIER",
+      dg.PRODUCT_NAME, COALESCE(sr.SALESPERSON, c.SALESPERSON) AS SALESPERSON,
+      dg.UPC AS "dg_upc", sr.UPC AS "sr_upc", dg.YES_NO AS "In_Schematic",
+      sr.PURCHASED_YES_NO
+    FROM dg_dedup dg
+    LEFT JOIN deduped_sales_report sr
+      ON sr.TENANT_ID = dg.TENANT_ID
+     AND dg.STORE_NUMBER = sr.STORE_NUMBER
+     AND TRIM(dg.STORE_NAME) = TRIM(sr.STORE_NAME)
+     AND dg.DG_UPC_KEY11 IS NOT NULL
+     AND dg.DG_UPC_KEY11 = sr.SR_UPC_KEY11
+    LEFT JOIN customers_dim c
+      ON c.TENANT_ID = dg.TENANT_ID
+     AND c.STORE_NUMBER = dg.STORE_NUMBER
+     AND c.CHAIN_NAME_NORM = UPPER(TRIM(dg.CHAIN_NAME))
+    LEFT JOIN SUPPLIER_COUNTY sc
+      ON sc.TENANT_ID = dg.TENANT_ID
+     AND TRIM(dg.MANUFACTURER) = TRIM(sc.SUPPLIER)
+     AND TRIM(dg.COUNTY) = TRIM(sc.COUNTY)
+    WHERE dg.TENANT_ID = ?
+      AND dg.YES_NO = '1'
+      AND sc.STATUS = 'Yes'
+      AND dg.ROW_NUM = 1
+      AND NOT EXISTS (
+        SELECT 1
+        FROM SUPPLIER_COUNTY_EXCEPTION ex
+        WHERE ex.TENANT_ID = dg.TENANT_ID
+          AND ex.SUPPLIER_NORM = REGEXP_REPLACE(UPPER(TRIM(dg.MANUFACTURER)), '[[:space:]]+', ' ')
+          AND ex.CHAIN_NORM = REGEXP_REPLACE(UPPER(TRIM(dg.CHAIN_NAME)), '[[:space:]]+', ' ')
+          AND ex.COUNTY_NORM = REGEXP_REPLACE(UPPER(TRIM(dg.COUNTY)), '[[:space:]]+', ' ')
+          AND ex.IS_ACTIVE = TRUE
+          AND ex.EFFECTIVE_START_DATE <= CURRENT_DATE()
+          AND (ex.EFFECTIVE_END_DATE IS NULL OR ex.EFFECTIVE_END_DATE >= CURRENT_DATE())
+      )
+      AND EXISTS (
+        SELECT 1 FROM products_norm p
+        WHERE p.TENANT_ID = dg.TENANT_ID
+          AND p.P_UPC_KEY11 IS NOT NULL
+          AND p.P_UPC_KEY11 = dg.DG_UPC_KEY11
+      )
+    ORDER BY dg.STORE_NUMBER
+  `;
+
+  var insert2 = `
+    INSERT INTO GAP_REPORT_TMP2 (
+      RESET_DATE, RESET_TIME, CHAIN_NAME, STORE_NAME, STORE_NUMBER,
+      ADDRESS, CITY, COUNTY, SUPPLIER, PRODUCT_NAME, SALESPERSON,
+      "dg_upc", "sr_upc", "In_Schematic", PURCHASED_YES_NO, "sc_STATUS"
+    )
+    SELECT rs.RESET_DATE, rs.RESET_TIME, g.CHAIN_NAME, g.STORE_NAME,
+      g.STORE_NUMBER, g.ADDRESS, g.CITY, g.COUNTY, g."SUPPLIER" AS SUPPLIER,
+      g.PRODUCT_NAME, g.SALESPERSON, g."dg_upc", g."sr_upc",
+      g."In_Schematic", g.PURCHASED_YES_NO, sc.STATUS AS "sc_STATUS"
+    FROM GAP_REPORT_TMP g
+    LEFT JOIN SUPPLIER_COUNTY sc
+      ON sc.TENANT_ID = ?
+     AND TRIM(UPPER(sc.COUNTY)) = TRIM(UPPER(g.COUNTY))
+     AND TRIM(UPPER(g."SUPPLIER")) = TRIM(UPPER(sc.SUPPLIER))
+    LEFT JOIN RESET_SCHEDULE rs
+      ON rs.TENANT_ID = ?
+     AND TRIM(UPPER(rs.CHAIN_NAME)) = TRIM(UPPER(g.CHAIN_NAME))
+     AND rs.STORE_NUMBER = g.STORE_NUMBER
+    ORDER BY g.STORE_NUMBER
+  `;
+
+  // The target tenant is pinned by the tenant-specific install artifact/database.
+  // Replace these two bind placeholders with the configured tenant ID at installation review.
+  var tenantId = '{{TENANT_ID}}';
+  snowflake.execute({ sqlText: `BEGIN TRANSACTION` });
+  try {
+    snowflake.execute({ sqlText: `DELETE FROM GAP_REPORT_TMP` });
+    snowflake.execute({ sqlText: insert1, binds: [tenantId] });
+    snowflake.execute({ sqlText: `DELETE FROM GAP_REPORT_TMP2` });
+    snowflake.execute({ sqlText: insert2, binds: [tenantId, tenantId] });
+    snowflake.execute({ sqlText: `COMMIT` });
+    return 'Gap report tables refreshed successfully';
+  } catch (err) {
+    snowflake.execute({ sqlText: `ROLLBACK` });
+    throw err;
+  }
+$$;
+
+COMMENT ON PROCEDURE {{DATABASE}}.{{SCHEMA}}.PROCESS_GAP_REPORT() IS 'SCEX_RELEASE_VERSION={{INSTALLATION_VERSION}};CONTRACT_SHA256={{CONTRACT_SHA256}}';
+-- Verify CALLER mode, no-argument signature, exact context guard and rendered definition
+-- before any application compatibility test. STOP on mismatch; do not enable SCEX.
