@@ -36,6 +36,7 @@ from utils.auth_utils import (
     reset_failed_attempts,
     is_admin_user,
 )
+from utils.supplier_county_exceptions import resolve_application_environment
 from app_pages.predictive_purchases import render as predictive_purchases_page
 from app_pages import driver_forecast
 
@@ -50,8 +51,6 @@ import os
 
 # Load .env file
 load_dotenv(override=False)
-
-APP_ENV = os.getenv("APP_ENV", "local")
 
 with open("version.txt", "r") as f:
     APP_VERSION = f.read().strip()
@@ -97,6 +96,10 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+# Use the same authoritative environment boundary as SCEX execution routing.
+# Root Streamlit secrets support hosted deployment; APP_ENV supports local use.
+APP_ENV = resolve_application_environment(secrets=st.secrets)
 
 # ---------------- Session State Init ----------------
 # Initialize early so guards work correctly on first load

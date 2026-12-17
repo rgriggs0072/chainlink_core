@@ -8,7 +8,10 @@ from sf_connector.service_connector import connect_to_tenant_snowflake
 
 
 from utils.gap_report_builder import create_gap_report as _create_gap_report
-from utils.supplier_county_exceptions import execute_gap_report
+from utils.supplier_county_exceptions import (
+    execute_gap_report,
+    resolve_application_environment,
+)
 
 
 def build_gap_refresh_executor(conn):
@@ -19,9 +22,14 @@ def build_gap_refresh_executor(conn):
     db = (tenant_config or {}).get("database")
     schema = (tenant_config or {}).get("schema")
     proc_fqn = f"{db}.{schema}.PROCESS_GAP_REPORT" if db and schema else None
-    return lambda: execute_gap_report(
-        conn, tenant_id, tenant_config, settings, proc_fqn=proc_fqn
-    )
+    def refresh():
+        environment = resolve_application_environment(secrets=st.secrets)
+        return execute_gap_report(
+            conn, tenant_id, tenant_config, settings,
+            environment_name=environment, proc_fqn=proc_fqn,
+        )
+
+    return refresh
 
 
 

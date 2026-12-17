@@ -261,6 +261,45 @@ def test_missing_or_invalid_environment_is_structured_unavailable(service, monke
     assert service.resolve_feature_target("101", tenant(), settings(bad), "production").status == "configured_unavailable"
 
 
+def test_environment_resolves_from_streamlit_root_attrdict(service, monkeypatch):
+    monkeypatch.delenv("APP_ENV", raising=False)
+    secrets = AttrDict({
+        "APP_ENV": "production",
+        "supplier_county_exceptions": AttrDict(settings(target())),
+    })
+    monkeypatch.setattr(service.st, "secrets", secrets)
+    assert service.resolve_application_environment(secrets=secrets) == "production"
+    resolution = service.resolve_installed_target(
+        "101", tenant(), secrets["supplier_county_exceptions"]
+    )
+    assert resolution.status == "installed_target"
+
+
+def test_environment_sources_must_agree_and_missing_values_fail_closed(service, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
+    with pytest.raises(service.ExceptionValidationError, match="conflicts"):
+        service.resolve_application_environment(secrets={"APP_ENV": "production"})
+    monkeypatch.delenv("APP_ENV", raising=False)
+    with pytest.raises(service.ExceptionValidationError, match="unavailable"):
+        service.resolve_application_environment(secrets={})
+
+
+def test_registered_tenant_environment_mismatch_blocks_before_any_call(service, monkeypatch):
+    shared, opens = Connection(), []
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setattr(service.st, "secrets", {"APP_ENV": "development"})
+    monkeypatch.setattr(service, "connect_to_tenant_snowflake", lambda config: opens.append(config))
+    with pytest.raises(service.ExceptionValidationError, match="different environment"):
+        service.execute_gap_report(shared, "101", tenant(), settings(target()))
+    assert shared.statements == [] and opens == []
+
+
+@pytest.mark.parametrize("bad_settings", [None, {}, {"enabled": True}, {"targets": "unreadable"}])
+def test_unavailable_or_invalid_registry_never_means_legacy(service, bad_settings):
+    resolution = service.resolve_installed_target("101", tenant(), bad_settings, "production")
+    assert resolution.status == "configured_unavailable"
+
+
 def test_duplicate_tenant_and_conflicting_destination_fail_closed(service):
     duplicate = target(); duplicate["schema"] = "OTHER_SCH"
     assert service.resolve_feature_target("101", tenant(), settings(target(), duplicate), "production").status == "configured_unavailable"
@@ -658,6 +697,45 @@ def test_unregistered_gap_refresh_preserves_legacy_shared_connection_path(servic
     assert opens == [] and shared.closes == 0
 
 
+def test_gap_resolution_diagnostics_are_sanitized(service, monkeypatch, caplog):
+    shared = Connection()
+    monkeypatch.setattr(service.st, "secrets", {
+        "APP_ENV": "production",
+        "supplier_county_exceptions": settings(target()),
+        "private_key": "DO-NOT-LOG",
+    })
+    with caplog.at_level("INFO", logger=service.__name__):
+        service.execute_gap_report(
+            shared, "202", tenant("beta", "202"), settings(target()), "production"
+        )
+    message = next(record.message for record in caplog.records if "SCEX_GAP_RESOLUTION" in record.message)
+    assert '"execution_path": "legacy_shared"' in message
+    assert '"resolved_environment": "production"' in message
+    assert '"tenant_id": "202"' in message
+    assert "DO-NOT-LOG" not in message
+
+
+def test_central_refresh_executor_propagates_authoritative_environment(service, monkeypatch):
+    reports = importlib.import_module("utils.reports_utils")
+    captured = {}
+    cfg = tenant()
+    monkeypatch.setattr(reports.st, "session_state", {"tenant_id": "101", "tenant_config": cfg})
+    monkeypatch.setattr(reports.st, "secrets", AttrDict({
+        "APP_ENV": "production",
+        "supplier_county_exceptions": AttrDict(settings(target(state="installed_disabled"))),
+    }))
+
+    def execute(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return "ok"
+
+    monkeypatch.setattr(reports, "execute_gap_report", execute)
+    assert reports.build_gap_refresh_executor(Connection())() == "ok"
+    assert captured["kwargs"]["environment_name"] == "production"
+    assert captured["kwargs"]["proc_fqn"] == "ALPHA_DB.ALPHA_SCH.PROCESS_GAP_REPORT"
+
+
 @pytest.mark.parametrize(
     "dedicated, message",
     [
@@ -723,6 +801,10 @@ def test_all_active_gap_callers_are_wired_to_the_central_refresh_boundary():
     assert "refresh_executor=build_gap_refresh_executor(conn)" in task
     assert "refresh_executor=build_gap_refresh_executor(conn)" in email
     assert "build_gap_refresh_executor(conn)()" in upload
+    assert "resolve_application_environment" in reports
+    assert "environment_name=environment" in reports
+    core = (APP_ROOT / "chainlink_core.py").read_text(encoding="utf-8")
+    assert "APP_ENV = resolve_application_environment(secrets=st.secrets)" in core
 
 
 def test_sales_upload_commits_before_central_gap_refresh():

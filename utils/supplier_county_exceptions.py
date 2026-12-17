@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -34,6 +35,7 @@ _CREATE_SIGNATURE = (
 )
 _DEACTIVATE_SIGNATURE = "SCEX_DEACTIVATE_EXCEPTION(VARCHAR, VARCHAR, VARCHAR, VARCHAR)"
 _GAP_SIGNATURE = "PROCESS_GAP_REPORT()"
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -71,11 +73,42 @@ def normalize_account(value: Any) -> str:
     return _upper(value).replace("_", "-")
 
 
-def _runtime_environment() -> str:
-    value = str(os.getenv("APP_ENV", "")).strip().lower()
-    if not value:
+def resolve_application_environment(
+    environment_name: str | None = None,
+    secrets: Mapping[str, Any] | None = None,
+) -> str:
+    """Resolve one authoritative environment and reject conflicting sources.
+
+    Hosted Streamlit deployments provide APP_ENV as a root secret, while local
+    operation may provide it through the process environment. An explicit
+    caller value is accepted only when every available trusted source agrees.
+    """
+    values: dict[str, str] = {}
+    explicit = str(environment_name or "").strip().lower()
+    if explicit:
+        values["explicit"] = explicit
+    os_value = str(os.getenv("APP_ENV", "")).strip().lower()
+    if os_value:
+        values["os"] = os_value
+    secret_source = secrets
+    if secret_source is None:
+        try:
+            secret_source = st.secrets
+        except Exception:
+            secret_source = None
+    if isinstance(secret_source, Mapping):
+        secret_value = str(secret_source.get("APP_ENV", "")).strip().lower()
+        if secret_value:
+            values["root_secret"] = secret_value
+    if not values:
         raise ExceptionValidationError("Application environment is unavailable.")
-    return value
+    if len(set(values.values())) != 1:
+        raise ExceptionValidationError("Application environment configuration conflicts.")
+    return next(iter(values.values()))
+
+
+def _runtime_environment() -> str:
+    return resolve_application_environment()
 
 
 def secondary_roles_are_disabled(value: Any) -> bool:
@@ -160,17 +193,21 @@ def resolve_installed_target(
     administration surface is disabled. Only an absent target is legacy.
     """
     if not isinstance(settings, Mapping):
-        return FeatureResolution("legacy", "SCEX is not registered for this tenant.")
+        return FeatureResolution("configured_unavailable", "SCEX installation registry is unavailable.")
     try:
-        environment = str(environment_name or _runtime_environment()).strip().lower()
-        if not environment:
-            raise ExceptionValidationError("Application environment is unavailable.")
+        environment = resolve_application_environment(environment_name)
         targets = _validate_target_registry(settings)
     except ExceptionValidationError as exc:
         return FeatureResolution("configured_unavailable", str(exc))
     requested_tenant = str(tenant_id or "").strip()
-    matches = [item for item in targets if item["environment"] == environment and item["tenant_id"] == requested_tenant]
+    tenant_targets = [item for item in targets if item["tenant_id"] == requested_tenant]
+    matches = [item for item in tenant_targets if item["environment"] == environment]
     if not matches:
+        if tenant_targets:
+            return FeatureResolution(
+                "configured_unavailable",
+                "SCEX installation is registered for this tenant in a different environment.",
+            )
         return FeatureResolution("legacy", "SCEX is not registered for this tenant.")
     target = matches[0]
     if not isinstance(tenant_config, dict):
@@ -223,7 +260,9 @@ def _normalized_target(target: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_target_registry(settings: Mapping[str, Any]) -> list[dict[str, Any]]:
-    raw_targets = settings.get("targets", [])
+    if "targets" not in settings:
+        raise ExceptionValidationError("SCEX installation registry is unavailable.")
+    raw_targets = settings.get("targets")
     if not isinstance(raw_targets, list):
         raise ExceptionValidationError("SCEX target registry is invalid.")
     targets = [_normalized_target(item) for item in raw_targets]
@@ -255,15 +294,19 @@ def resolve_feature_target(
     if not isinstance(settings, Mapping) or not settings.get("enabled", False):
         return FeatureResolution("unmigrated", "SCEX is not registered for this tenant.")
     try:
-        environment = str(environment_name or _runtime_environment()).strip().lower()
-        if not environment:
-            raise ExceptionValidationError("Application environment is unavailable.")
+        environment = resolve_application_environment(environment_name)
         targets = _validate_target_registry(settings)
     except ExceptionValidationError as exc:
         return FeatureResolution("configured_unavailable", str(exc))
     requested_tenant = str(tenant_id or "").strip()
-    matches = [item for item in targets if item["environment"] == environment and item["tenant_id"] == requested_tenant]
+    tenant_targets = [item for item in targets if item["tenant_id"] == requested_tenant]
+    matches = [item for item in tenant_targets if item["environment"] == environment]
     if not matches:
+        if tenant_targets:
+            return FeatureResolution(
+                "configured_unavailable",
+                "SCEX is registered for this tenant in a different environment.",
+            )
         return FeatureResolution("unmigrated", "SCEX is not registered for this tenant.")
     target = matches[0]
     if not isinstance(tenant_config, dict):
@@ -338,6 +381,52 @@ def _verify_gap_procedure(conn: Any, target: dict[str, Any]) -> bool:
     )
 
 
+def _gap_resolution_diagnostic(
+    tenant_id: str,
+    settings: Any,
+    environment_name: str | None,
+    resolution: FeatureResolution,
+) -> dict[str, Any]:
+    """Return only non-secret routing evidence suitable for incident logs."""
+    try:
+        root_secret_environment = (
+            str(st.secrets.get("APP_ENV", "")).strip().lower()
+            if isinstance(st.secrets, Mapping)
+            else ""
+        )
+    except Exception:
+        root_secret_environment = ""
+    try:
+        resolved_environment = resolve_application_environment(environment_name)
+    except ExceptionValidationError:
+        resolved_environment = ""
+    raw_targets = settings.get("targets") if isinstance(settings, Mapping) else None
+    target_count = len(raw_targets) if isinstance(raw_targets, list) else None
+    requested_tenant = str(tenant_id or "").strip()
+    relevant = []
+    if isinstance(raw_targets, list):
+        for item in raw_targets:
+            if isinstance(item, Mapping) and str(item.get("tenant_id", "")).strip() == requested_tenant:
+                relevant.append({
+                    "environment": str(item.get("environment", "")).strip().lower(),
+                    "state": str(item.get("state", "")).strip().lower(),
+                })
+    return {
+        "resolved_environment": resolved_environment,
+        "os_app_env": str(os.getenv("APP_ENV", "")).strip().lower(),
+        "root_secret_app_env": root_secret_environment,
+        "tenant_id": requested_tenant,
+        "registry_type": type(settings).__name__,
+        "target_count": target_count,
+        "relevant_targets": relevant,
+        "resolver_status": resolution.status,
+        "safe_reason": resolution.message,
+        "execution_path": "legacy_shared" if resolution.status == "legacy" else (
+            "secured_dedicated" if resolution.status == "installed_target" else "blocked"
+        ),
+    }
+
+
 def execute_gap_report(
     shared_conn: Any,
     tenant_id: str,
@@ -353,6 +442,13 @@ def execute_gap_report(
     the existing shared-connection behavior. No uncertain operation is retried.
     """
     installed = resolve_installed_target(tenant_id, tenant_config, settings, environment_name)
+    _LOGGER.info(
+        "SCEX_GAP_RESOLUTION %s",
+        json.dumps(
+            _gap_resolution_diagnostic(tenant_id, settings, environment_name, installed),
+            sort_keys=True,
+        ),
+    )
     if installed.status == "legacy":
         sql = f"CALL {proc_fqn}()" if proc_fqn else "CALL PROCESS_GAP_REPORT()"
         with shared_conn.cursor() as cur:
